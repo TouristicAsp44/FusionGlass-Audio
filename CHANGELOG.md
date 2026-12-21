@@ -1,6 +1,8 @@
 # Historial de cambios
 
-## 1.1.0 (2026-12-21)
+Los cambios relevantes de este proyecto se documentan en este archivo. El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y usa [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.1.0] - 2026-12-21
 
 ### Añadido
 
@@ -13,7 +15,11 @@
 - Cancelación de lotes en curso que termina el worker FFmpeg, restaura el estado previo del archivo interrumpido y recarga el motor.
 - Notificaciones breves para archivos omitidos, cancelación de lotes y errores de carga del motor WASM.
 - Regla `@media (prefers-reduced-motion: reduce)` en `src/index.css` para pausar las animaciones en equipos que lo soliciten.
-- Flujo de CI en GitHub Actions (`.github/workflows/ci.yml`) que ejecuta `npm ci` y `npm run build` en `main`.
+- Configuración de repositorio alineada con el resto de proyectos: `ci.yml` (matriz Node 20 y 22), `deploy.yml` para GitHub Pages, plantillas de issues, `CONTRIBUTING.md`, `.gitattributes`, `metadata.json`, `.vscode/` y script `clean` en `package.json`.
+
+### Cambiado
+
+- `vite.config.ts` usa `base: './'`, `target: 'es2022'` y `sourcemap: true` para compatibilidad con GitHub Pages y depuración.
 
 ### Corregido
 
@@ -26,7 +32,7 @@
 - La zona de arrastrar y soltar aplica `pointer-events-none` en su contenido interior para evitar parpadeos de `onDragLeave`.
 - Los archivos OPUS usan el tipo MIME `audio/ogg; codecs=opus` para mejorar la reproducción en navegadores.
 
-## 1.0.0 (2026-12-21)
+## [1.0.0] - 2026-12-21
 
 ### Añadido
 

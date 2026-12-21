@@ -1,5 +1,16 @@
 # FusionGlass Audio
 
+[![Live Demo](https://img.shields.io/badge/demo-GitHub%20Pages-success.svg)](https://touristicasp44.github.io/FusionGlass-Audio/)
+[![Release](https://img.shields.io/badge/version-1.1.0-blue.svg)](CHANGELOG.md)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![CI](https://github.com/TouristicAsp44/FusionGlass-Audio/actions/workflows/ci.yml/badge.svg)](https://github.com/TouristicAsp44/FusionGlass-Audio/actions/workflows/ci.yml)
+[![React](https://img.shields.io/badge/React-19.0-61dafb.svg)](https://react.dev/)
+[![Tailwind CSS](https://img.shields.io/badge/Tailwind-v4.0-38bdf8.svg)](https://tailwindcss.com/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178c6.svg)](https://www.typescriptlang.org/)
+[![Local Processing](https://img.shields.io/badge/Procesamiento-100%25%20local-brightgreen.svg)](#notas-técnicas-y-problemas-frecuentes)
+
+Demo web (sin instalación): [https://touristicasp44.github.io/FusionGlass-Audio/](https://touristicasp44.github.io/FusionGlass-Audio/).
+
 FusionGlass Audio es una aplicación web para convertir y comprimir archivos de audio directamente en el navegador mediante FFmpeg.wasm. También extrae la pista de audio de videos MP4, MOV, MKV, AVI y WEBM. Todo el procesamiento ocurre en el dispositivo del usuario y los archivos no se suben a ningún servidor.
 
 ## Qué hace
@@ -8,10 +19,23 @@ FusionGlass Audio es una aplicación web para convertir y comprimir archivos de 
 - Extrae el audio de archivos de video compatibles y descarta cualquier pista de imagen o portada incrustada mediante `-vn`.
 - Permite elegir entre tres perfiles de compresión (Fusión Óptima, Alta Fidelidad y Ultra Ligero / Voz).
 - Incluye opciones para limpiar metadatos (`-map_metadata -1`) y normalizar volumen con EBU R128 (`loudnorm` a `-14 LUFS` en música o `-16 LUFS` en el perfil Ultra Ligero / Voz).
-- Muestra duración, frecuencia de muestreo, canales y una forma de onda interactiva de 64 barras en SVG que acepta clic y flechas de teclado.
+- Muestra duración, frecuencia de muestreo, canales y una forma de onda interactiva de 64 barras en SVG.
 - Ofrece comparación A/B entre el archivo original y el convertido manteniendo el mismo segundo de reproducción.
-- Permite convertir o reintentar un archivo suelto, cancelar un lote en curso y descargar los resultados por separado o agrupados en un archivo `.zip`.
+- Permite convertir o reintentar un archivo suelto, cancelar un lote en curso y descargar los resultados por separado o agrupados en un `.zip`.
 - Avisa con notificaciones breves cuando se omiten archivos incompatibles, cuando se cancela un lote o cuando falla la descarga del motor WASM.
+
+## Arquitectura y flujo
+
+```mermaid
+flowchart TD
+    A["Entradas: audio o video (Drag & Drop o selector)"] --> B["Metadatos y waveform (Web Audio API)"]
+    A --> C["Motor FFmpeg.wasm single-thread"]
+    B --> D["Tarjeta con duracion, kHz, canales y SVG"]
+    C --> E["-vn + perfil VBR + -map_metadata -1 / loudnorm"]
+    E --> F["Blob convertido en memoria"]
+    F --> G["Comparacion A/B sincronizada"]
+    F --> H["Descarga individual o ZIP deduplicado (JSZip)"]
+```
 
 ## Perfiles de compresión
 
@@ -43,25 +67,61 @@ Scripts disponibles:
 
 - `npm run dev`: inicia el servidor de desarrollo en `http://localhost:5173`.
 - `npm run typecheck`: ejecuta `tsc --noEmit` sin generar archivos.
-- `npm run build`: comprueba tipos con TypeScript y genera la compilación estática en `dist/`.
+- `npm run build`: comprueba tipos con TypeScript y genera la compilación estática en `dist/` con rutas relativas (`base: './'`).
 - `npm run preview`: sirve en local el contenido de `dist/` para probar la compilación final.
+- `npm run clean`: borra la carpeta `dist/`.
 
-## Notas técnicas
+El repositorio incluye configuración en `.vscode/` con tareas para `build`, `dev` y `typecheck`, además de perfiles de depuración para Chrome y Edge en `http://localhost:5173`.
+
+## Guía de uso
+
+1. Elige el formato de salida (`OGG` viene seleccionado por defecto) y el perfil de compresión.
+2. Marca o desmarca las casillas de limpieza de metadatos y normalización `LUFS`.
+3. Arrastra archivos de audio o video a la zona de carga, o haz clic para seleccionarlos.
+4. Pulsa el botón de conversión global para procesar toda la cola, o usa el botón de cada tarjeta para convertir o reintentar un único archivo.
+5. Usa la forma de onda y los botones `Original` y `Optimizado` para comparar la calidad en el mismo punto de la pista.
+6. Descarga cada archivo por separado o pulsa `Descargar ZIP` cuando haya dos o más pistas listas.
+
+## Teclado y accesibilidad
+
+La forma de onda tiene `role="slider"` y responde a clic, flechas izquierda y derecha (salto de 5 segundos) y barra espaciadora (reproducir o pausar). Los avisos de archivos omitidos, cancelación o errores de carga usan `role="status"`.
+
+Las animaciones de los orbes de fondo y del botón principal se pausan cuando el sistema tiene activa la preferencia `@media (prefers-reduced-motion: reduce)`.
+
+## Notas técnicas y problemas frecuentes
 
 La aplicación usa `@ffmpeg/core@0.12.10` en modo de un solo hilo para funcionar en alojamientos estáticos (GitHub Pages, Netlify, Vercel o Cloudflare Pages) sin configurar cabeceras HTTP `COOP` y `COEP`.
 
-El binario WASM pesa cerca de 31 MB y se descarga la primera vez que abres la página desde `cdn.jsdelivr.net`. Si esa ruta falla, la app reintenta automáticamente desde `unpkg.com`. Las conversiones posteriores reutilizan el motor ya cargado en memoria hasta que se cierre la pestaña o se cancele un lote (al cancelar se termina el worker y se vuelve a cargar).
+El binario WASM pesa cerca de 31 MB y se descarga la primera vez que abres la página desde `cdn.jsdelivr.net`. Si esa ruta falla, la app reintenta automáticamente desde `unpkg.com`. Si necesitas usarla sin conexión, la primera carga requiere internet para bajar el motor. Al cancelar un lote, el worker se termina y se recarga en segundo plano.
 
-La lectura de metadatos y forma de onda usa `Web Audio API` en cola con un único `AudioContext` reutilizado. Para archivos mayores de 60 MB o contenedores que el navegador no sabe decodificar (como algunos `.mkv`), se recurre a un elemento multimedia solo para obtener la duración; si la pista proviene de video, los picos se calculan sobre el audio ya convertido.
+La lectura de metadatos y forma de onda usa `Web Audio API` en cola con un único `AudioContext` reutilizado. Para archivos mayores de 60 MB o contenedores que el navegador no sabe decodificar (como algunos `.mkv`), se recurre a un elemento multimedia solo para leer la duración; si la pista proviene de video, los picos se calculan sobre el audio ya convertido.
 
-El proyecto usa React 19, TypeScript, Vite 6, Tailwind CSS v4 y JSZip. Las animaciones de fondo y del botón se pausan cuando el sistema tiene activa la preferencia `prefers-reduced-motion`.
+Si dos archivos distintos comparten nombre base (por ejemplo `tema.mp3` y `tema.wav` convertidos a `OGG`), la exportación `.zip` los guarda como `tema_opt.ogg` y `tema_opt (2).ogg` para evitar sobrescrituras.
+
+Para activar GitHub Pages tras hacer push a `main`, abre en el repositorio `Settings`, entra en `Pages` y selecciona `GitHub Actions` como origen. El flujo `.github/workflows/deploy.yml` publica el contenido de `dist/`.
 
 ## Estructura del proyecto
 
 ```text
-fusionglass-audio/
-├── .github/workflows/ci.yml
+FusionGlass-Audio/
+├── .github/
+│   ├── ISSUE_TEMPLATE/
+│   │   ├── bug_report.md
+│   │   └── feature_request.md
+│   └── workflows/
+│       ├── ci.yml
+│       └── deploy.yml
+├── .vscode/
+│   ├── launch.json
+│   └── tasks.json
+├── .gitattributes
+├── .gitignore
+├── CHANGELOG.md
+├── CONTRIBUTING.md
+├── LICENSE
+├── README.md
 ├── index.html
+├── metadata.json
 ├── package.json
 ├── tsconfig.json
 ├── vite.config.ts
@@ -75,6 +135,10 @@ fusionglass-audio/
         └── WaveformPlayer.tsx
 ```
 
+## Cómo contribuir
+
+Consulta [CONTRIBUTING.md](CONTRIBUTING.md) para ver los comandos de verificación y las convenciones de commits y Pull Requests. Para reportar un fallo o sugerir un cambio usa las plantillas de issues del repositorio.
+
 ## Licencia
 
-Este proyecto se distribuye bajo la licencia [MIT](LICENSE).
+Este proyecto se distribuye bajo la licencia MIT (`Copyright (c) 2026 TouristicAsp44`). Consulta [LICENSE](LICENSE) para ver el texto completo.

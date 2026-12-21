@@ -1,13 +1,42 @@
+# Dependencies
 node_modules/
+.pnp/
+.pnp.js
+
+# Production & Build outputs
 dist/
 dist-ssr/
-*.local
-.env
-.env.*
+build/
+*.tsbuildinfo
+
+# Coverage & Tests
+coverage/
+.nyc_output/
+
+# Logs
+logs/
 *.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Environment files
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Release archives
 *.zip
+
+# IDE & OS
 .DS_Store
 Thumbs.db
-coverage/
-.vscode/*
-!.vscode/extensions.json
+Desktop.ini
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?

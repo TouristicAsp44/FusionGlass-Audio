@@ -1,0 +1,4 @@
+{
+  "name": "FusionGlass Audio",
+  "description": "Conversor multiformato y optimizador de audio en el navegador con FFmpeg.wasm y extracción desde video."
+}

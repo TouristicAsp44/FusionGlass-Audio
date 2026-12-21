@@ -32,9 +32,9 @@ jobs:
         env:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
+          git fetch --tags --force
           if [ -n "$INPUT_TAG" ]; then
             TAG="$INPUT_TAG"
-            git fetch --tags --force
             git checkout "refs/tags/$TAG"
           else
             TAG="${GITHUB_REF_NAME}"

@@ -69,6 +69,8 @@ Scripts disponibles:
 - `npm run typecheck`: ejecuta `tsc --noEmit` sin generar archivos.
 - `npm run build`: comprueba tipos con TypeScript y genera la compilación estática en `dist/` con rutas relativas (`base: './'`).
 - `npm run preview`: sirve en local el contenido de `dist/` para probar la compilación final.
+- `npm run package`: genera `release/fusionglass-audio-v<version>.zip` y `release/SHA256SUMS.txt` con raíz única y normalización LF.
+- `npm run release:notes`: extrae de `CHANGELOG.md` las notas de la versión actual.
 - `npm run clean`: borra la carpeta `dist/`.
 
 El repositorio incluye configuración en `.vscode/` con tareas para `build`, `dev` y `typecheck`, además de perfiles de depuración para Chrome y Edge en `http://localhost:5173`.
@@ -112,10 +114,16 @@ FusionGlass-Audio/
 │   │   └── feature_request.md
 │   └── workflows/
 │       ├── ci.yml
-│       └── deploy.yml
+│       ├── deploy.yml
+│       └── release.yml
 ├── .vscode/
 │   ├── launch.json
 │   └── tasks.json
+├── docs/
+│   └── RELEASING.md
+├── scripts/
+│   ├── extract-changelog.mjs
+│   └── package-release.mjs
 ├── .gitattributes
 ├── .gitignore
 ├── CHANGELOG.md
@@ -139,7 +147,7 @@ FusionGlass-Audio/
 
 ## Cómo contribuir
 
-Consulta [CONTRIBUTING.md](CONTRIBUTING.md) para ver los comandos de verificación y las convenciones de commits y Pull Requests. Para reportar un fallo o sugerir un cambio usa las plantillas de issues del repositorio.
+Consulta [CONTRIBUTING.md](CONTRIBUTING.md) para ver los comandos de verificación y las convenciones de commits y Pull Requests, y [docs/RELEASING.md](docs/RELEASING.md) para el estándar de tags y releases automatizadas. Para reportar un fallo o sugerir un cambio usa las plantillas de issues del repositorio.
 
 ## Licencia
 

@@ -18,7 +18,9 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\""
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "package": "node scripts/package-release.mjs",
+    "release:notes": "node scripts/extract-changelog.mjs"
   },
   "dependencies": {
     "@ffmpeg/ffmpeg": "^0.12.15",

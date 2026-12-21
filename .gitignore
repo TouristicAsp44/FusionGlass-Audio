@@ -29,6 +29,7 @@ pnpm-debug.log*
 
 # Release archives
 *.zip
+release/
 
 # IDE & OS
 .DS_Store

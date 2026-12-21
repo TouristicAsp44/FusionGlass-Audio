@@ -41,3 +41,5 @@ Ambos comandos deben terminar sin errores. Si tocas los argumentos de FFmpeg en 
 1. Crea una rama a partir de `main`: `git checkout -b fix/descripcion-corta`.
 2. Haz tus cambios y verifica `npm run typecheck` y `npm run build`.
 3. Abre un Pull Request explicando qué cambió y en qué navegador lo probaste.
+
+Para publicar una nueva versión o tag sigue el estándar definido en [docs/RELEASING.md](docs/RELEASING.md).

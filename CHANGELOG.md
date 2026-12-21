@@ -4,6 +4,10 @@ Los cambios relevantes de este proyecto se documentan en este archivo. El format
 
 ## [1.2.0] - 2026-12-21
 
+### Añadido
+
+- Estándar reproducible de tags y releases con `scripts/package-release.mjs` (ZIP con raíz única `fusionglass-audio/`, LF estricto y `SHA256SUMS.txt`), `scripts/extract-changelog.mjs`, flujo `.github/workflows/release.yml` y guía `docs/RELEASING.md`.
+
 ### Seguridad
 
 - Verificación de integridad SHA-256 mediante `crypto.subtle.digest` al descargar `ffmpeg-core.js` y `ffmpeg-core.wasm` desde CDN, con `credentials: 'omit'` y `referrerPolicy: 'no-referrer'`.
@@ -68,3 +72,7 @@ Los cambios relevantes de este proyecto se documentan en este archivo. El format
 - Respaldo automático de CDN entre `cdn.jsdelivr.net` y `unpkg.com` al descargar FFmpeg WASM.
 - Interfaz translúcida con fondo animado, cola de procesamiento por lotes, cálculo de ahorro en peso y descarga individual o en `.zip` con JSZip.
 - Opción para limpiar metadatos con `-map_metadata -1`.
+
+[1.2.0]: https://github.com/TouristicAsp44/FusionGlass-Audio/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/TouristicAsp44/FusionGlass-Audio/releases/tag/v1.1.0
+[1.0.0]: https://github.com/TouristicAsp44/FusionGlass-Audio/releases/tag/v1.0.0

@@ -1,7 +1,7 @@
 {
   "name": "fusionglass-audio",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Conversor multiformato y optimizador de audio en el navegador con FFmpeg.wasm",
   "license": "MIT",
   "repository": {

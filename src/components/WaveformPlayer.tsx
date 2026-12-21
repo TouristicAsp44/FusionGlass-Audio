@@ -1,7 +1,8 @@
 import React, { useId } from 'react';
-import { formatDuration } from '../audioMetadata';
+import { formatDuration, formatTimecode } from '../audioMetadata';
 
 interface WaveformPlayerProps {
+  itemId: string;
   peaks?: number[];
   isActive: boolean;
   isPlaying: boolean;
@@ -9,12 +10,13 @@ interface WaveformPlayerProps {
   currentTime: number;
   duration: number;
   hasOptimized: boolean;
-  onTogglePlay: () => void;
-  onSwitchMode: (mode: 'orig' | 'opt') => void;
-  onSeek: (timeSeconds: number) => void;
+  onTogglePlay: (itemId: string) => void;
+  onSwitchMode: (itemId: string, mode: 'orig' | 'opt') => void;
+  onSeek: (itemId: string, timeSeconds: number) => void;
 }
 
-export const WaveformPlayer: React.FC<WaveformPlayerProps> = ({
+const WaveformPlayerInner: React.FC<WaveformPlayerProps> = ({
+  itemId,
   peaks,
   isActive,
   isPlaying,
@@ -34,13 +36,13 @@ export const WaveformPlayer: React.FC<WaveformPlayerProps> = ({
 
   const handleScrub = (e: React.MouseEvent<HTMLDivElement>) => {
     if (safeDuration <= 0) {
-      onTogglePlay();
+      onTogglePlay(itemId);
       return;
     }
     const rect = e.currentTarget.getBoundingClientRect();
     if (rect.width <= 0) return;
     const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-    onSeek(ratio * safeDuration);
+    onSeek(itemId, ratio * safeDuration);
   };
 
   return (
@@ -58,16 +60,16 @@ export const WaveformPlayer: React.FC<WaveformPlayerProps> = ({
             if (safeDuration <= 0) return;
             if (e.key === 'ArrowRight') {
               e.preventDefault();
-              onSeek(Math.min(safeDuration, shownTime + 5));
+              onSeek(itemId, Math.min(safeDuration, shownTime + 5));
             } else if (e.key === 'ArrowLeft') {
               e.preventDefault();
-              onSeek(Math.max(0, shownTime - 5));
+              onSeek(itemId, Math.max(0, shownTime - 5));
             } else if (e.key === ' ') {
               e.preventDefault();
-              onTogglePlay();
+              onTogglePlay(itemId);
             }
           }}
-          className="group relative flex h-8 flex-1 cursor-pointer items-center overflow-hidden rounded-lg bg-white/[0.03] px-1.5 transition hover:bg-white/[0.06]"
+          className="group relative flex h-8 flex-1 cursor-pointer items-center overflow-hidden rounded-lg bg-white/[0.03] px-1.5 transition-colors hover:bg-white/[0.06]"
         >
           {hasPeaks ? (
             <svg
@@ -107,7 +109,7 @@ export const WaveformPlayer: React.FC<WaveformPlayerProps> = ({
           ) : (
             <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-white/15">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-fuchsia-500 via-violet-500 to-cyan-400 transition-all duration-100"
+                className="h-full rounded-full bg-gradient-to-r from-fuchsia-500 via-violet-500 to-cyan-400 transition-[width] duration-100"
                 style={{ width: `${progress * 100}%` }}
               />
             </div>
@@ -115,7 +117,7 @@ export const WaveformPlayer: React.FC<WaveformPlayerProps> = ({
         </div>
 
         <span className="shrink-0 text-[11px] font-medium tabular-nums text-white/60">
-          {formatDuration(shownTime)} / {formatDuration(safeDuration)}
+          {formatTimecode(shownTime)} / {formatDuration(safeDuration)}
         </span>
       </div>
 
@@ -124,8 +126,8 @@ export const WaveformPlayer: React.FC<WaveformPlayerProps> = ({
           <div className="inline-flex rounded-lg border border-white/10 bg-white/[0.04] p-0.5 text-[10px] font-semibold">
             <button
               type="button"
-              onClick={() => onSwitchMode('orig')}
-              className={`rounded-md px-2.5 py-1 transition ${
+              onClick={() => onSwitchMode(itemId, 'orig')}
+              className={`rounded-md px-2.5 py-1 transition-[background-color,color,box-shadow] ${
                 isActive && activeMode === 'orig'
                   ? 'bg-fuchsia-500/40 text-white shadow-[0_0_12px_rgba(255,0,122,0.35)]'
                   : 'text-white/60 hover:text-white'
@@ -135,8 +137,8 @@ export const WaveformPlayer: React.FC<WaveformPlayerProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => onSwitchMode('opt')}
-              className={`rounded-md px-2.5 py-1 transition ${
+              onClick={() => onSwitchMode(itemId, 'opt')}
+              className={`rounded-md px-2.5 py-1 transition-[background-color,color,box-shadow] ${
                 isActive && activeMode === 'opt'
                   ? 'bg-cyan-500/35 text-cyan-100 shadow-[0_0_12px_rgba(0,240,255,0.3)]'
                   : 'text-white/60 hover:text-white'
@@ -153,3 +155,5 @@ export const WaveformPlayer: React.FC<WaveformPlayerProps> = ({
     </div>
   );
 };
+
+export const WaveformPlayer = React.memo(WaveformPlayerInner);

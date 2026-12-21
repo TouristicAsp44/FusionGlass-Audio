@@ -70,12 +70,36 @@ interface ToastState {
   message: string;
 }
 
+const MAX_FILE_BYTES = 500 * 1024 * 1024;
+const MAX_QUEUE_ITEMS = 50;
+
 const formatBytes = (bytes: number): string => {
-  if (bytes === 0) return '0 B';
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
   const k = 1024;
-  const sizes = ['B', 'KB', 'MB', 'GB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const i = Math.min(sizes.length - 1, Math.floor(Math.log(bytes) / Math.log(k)));
   return `${(bytes / Math.pow(k, i)).toFixed(i === 0 ? 0 : 2)} ${sizes[i]}`;
+};
+
+const getDisplayExtension = (fileName: string): string => {
+  const leaf = fileName.split(/[/\\]/).pop() ?? '';
+  const dot = leaf.lastIndexOf('.');
+  if (dot <= 0 || dot === leaf.length - 1) return 'AUDIO';
+  const ext = leaf
+    .slice(dot + 1)
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 6);
+  return ext || 'AUDIO';
+};
+
+const safePlay = (el: HTMLAudioElement): void => {
+  const p = el.play();
+  if (!p) return;
+  p.catch((err: unknown) => {
+    if (err instanceof DOMException && err.name === 'AbortError') return;
+    // Ignore autoplay policy or transient play errors
+  });
 };
 
 const getUniqueZipName = (rawName: string, usedNames: Set<string>): string => {
@@ -116,6 +140,7 @@ export default function App() {
   const [normalizeLoudness, setNormalizeLoudness] = useState<boolean>(false);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [isConvertingBatch, setIsConvertingBatch] = useState<boolean>(false);
+  const [isZipping, setIsZipping] = useState<boolean>(false);
   const [engineStatus, setEngineStatus] = useState<'standby' | 'loading' | 'ready' | 'error'>('standby');
   const [playback, setPlayback] = useState<PlaybackState | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -124,8 +149,12 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const itemsRef = useRef<AudioItem[]>(items);
   itemsRef.current = items;
+  const playbackRef = useRef<PlaybackState | null>(playback);
+  playbackRef.current = playback;
   const pendingSeekRef = useRef<{ time: number; autoPlay: boolean } | null>(null);
   const cancelRequestedRef = useRef<boolean>(false);
+  const isConvertingRef = useRef<boolean>(false);
+  const isZippingRef = useRef<boolean>(false);
   const toastTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback((kind: ToastState['kind'], message: string) => {
@@ -187,21 +216,68 @@ export default function App() {
 
   const addFiles = (fileList: FileList | File[]) => {
     const incoming = Array.from(fileList);
-    const validFiles = incoming.filter(isSupportedMediaFile);
-    const rejectedCount = incoming.length - validFiles.length;
+    if (incoming.length === 0) return;
 
-    if (rejectedCount > 0) {
-      showToast(
-        'warning',
-        rejectedCount === 1
-          ? 'Se omitió 1 archivo no compatible (usa audio o video MP4/MOV/MKV/WEBM).'
-          : `Se omitieron ${rejectedCount} archivos no compatibles (usa audio o video MP4/MOV/MKV/WEBM).`
+    const currentCount = itemsRef.current.length;
+    const remainingSlots = Math.max(0, MAX_QUEUE_ITEMS - currentCount);
+
+    let emptyCount = 0;
+    let oversizedCount = 0;
+    let unsupportedCount = 0;
+    const validFiles: File[] = [];
+
+    for (const file of incoming) {
+      if (!isSupportedMediaFile(file)) {
+        unsupportedCount += 1;
+        continue;
+      }
+      if (file.size === 0) {
+        emptyCount += 1;
+        continue;
+      }
+      if (file.size > MAX_FILE_BYTES) {
+        oversizedCount += 1;
+        continue;
+      }
+      validFiles.push(file);
+    }
+
+    const acceptedFiles = validFiles.slice(0, remainingSlots);
+    const overflowCount = validFiles.length - acceptedFiles.length;
+
+    const notices: string[] = [];
+    if (unsupportedCount > 0) {
+      notices.push(
+        unsupportedCount === 1
+          ? '1 archivo no compatible'
+          : `${unsupportedCount} archivos no compatibles`
+      );
+    }
+    if (emptyCount > 0) {
+      notices.push(emptyCount === 1 ? '1 archivo vacío (0 B)' : `${emptyCount} archivos vacíos (0 B)`);
+    }
+    if (oversizedCount > 0) {
+      notices.push(
+        oversizedCount === 1
+          ? '1 archivo supera 500 MB'
+          : `${oversizedCount} archivos superan 500 MB`
+      );
+    }
+    if (overflowCount > 0) {
+      notices.push(
+        remainingSlots === 0
+          ? `límite de cola alcanzado (${MAX_QUEUE_ITEMS})`
+          : `${overflowCount} omitidos por límite de cola (${MAX_QUEUE_ITEMS})`
       );
     }
 
-    if (validFiles.length === 0) return;
+    if (notices.length > 0) {
+      showToast('warning', `Se omitieron archivos: ${notices.join(', ')}.`);
+    }
 
-    const newItems: AudioItem[] = validFiles.map((file) => ({
+    if (acceptedFiles.length === 0) return;
+
+    const newItems: AudioItem[] = acceptedFiles.map((file) => ({
       id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       file,
       isVideo: isVideoFile(file),
@@ -213,8 +289,9 @@ export default function App() {
     setItems((prev) => [...prev, ...newItems]);
 
     newItems.forEach((newItem) => {
-      void probeMediaFile(newItem.file, newItem.originalUrl).then((meta) => {
-        if (!meta) return;
+      const stillPresent = () => itemsRef.current.some((it) => it.id === newItem.id);
+      void probeMediaFile(newItem.file, newItem.originalUrl, stillPresent).then((meta) => {
+        if (!meta || !stillPresent()) return;
         setItems((prev) =>
           prev.map((it) => (it.id === newItem.id ? { ...it, meta } : it))
         );
@@ -234,7 +311,8 @@ export default function App() {
     const el = audioRef.current;
     if (el) {
       el.pause();
-      el.currentTime = 0;
+      el.removeAttribute('src');
+      el.load();
     }
     pendingSeekRef.current = null;
     setPlayback(null);
@@ -269,15 +347,16 @@ export default function App() {
       const url = mode === 'opt' ? item.outputUrl : item.originalUrl;
       if (!el || !url) return;
 
+      const current = playbackRef.current;
       const isSameSource =
-        playback?.itemId === item.id && playback.mode === mode;
+        current?.itemId === item.id && current.mode === mode;
 
       if (isSameSource) {
         if (Number.isFinite(startTime)) {
           el.currentTime = Math.min(startTime, el.duration || startTime);
         }
         if (autoPlay) {
-          el.play().catch(() => {});
+          safePlay(el);
         } else {
           el.pause();
         }
@@ -297,62 +376,79 @@ export default function App() {
         duration: item.meta?.duration || 0,
       });
     },
-    [playback?.itemId, playback?.mode]
+    []
   );
 
-  const togglePlay = (item: AudioItem) => {
-    const el = audioRef.current;
-    if (!el) return;
+  const togglePlayById = useCallback(
+    (itemId: string) => {
+      const el = audioRef.current;
+      const item = itemsRef.current.find((i) => i.id === itemId);
+      if (!el || !item) return;
 
-    if (playback?.itemId === item.id) {
-      if (playback.isPlaying) {
-        el.pause();
-        setPlayback((prev) => (prev ? { ...prev, isPlaying: false } : prev));
-      } else {
-        el.play().catch(() => {});
-        setPlayback((prev) => (prev ? { ...prev, isPlaying: true } : prev));
-      }
-      return;
-    }
-
-    const defaultMode: 'orig' | 'opt' = item.status === 'done' && item.outputUrl ? 'opt' : 'orig';
-    playSource(item, defaultMode, 0, true);
-  };
-
-  const switchModeSynced = (item: AudioItem, mode: 'orig' | 'opt') => {
-    const targetUrl = mode === 'opt' ? item.outputUrl : item.originalUrl;
-    if (!targetUrl) return;
-
-    if (playback?.itemId === item.id) {
-      if (playback.mode === mode) {
-        togglePlay(item);
+      const current = playbackRef.current;
+      if (current?.itemId === item.id) {
+        if (current.isPlaying) {
+          el.pause();
+          setPlayback((prev) => (prev ? { ...prev, isPlaying: false } : prev));
+        } else {
+          safePlay(el);
+          setPlayback((prev) => (prev ? { ...prev, isPlaying: true } : prev));
+        }
         return;
       }
+
+      const defaultMode: 'orig' | 'opt' = item.status === 'done' && item.outputUrl ? 'opt' : 'orig';
+      playSource(item, defaultMode, 0, true);
+    },
+    [playSource]
+  );
+
+  const switchModeById = useCallback(
+    (itemId: string, mode: 'orig' | 'opt') => {
+      const item = itemsRef.current.find((i) => i.id === itemId);
+      if (!item) return;
+      const targetUrl = mode === 'opt' ? item.outputUrl : item.originalUrl;
+      if (!targetUrl) return;
+
+      const current = playbackRef.current;
+      if (current?.itemId === item.id) {
+        if (current.mode === mode) {
+          togglePlayById(item.id);
+          return;
+        }
+        const el = audioRef.current;
+        const syncTime = el ? el.currentTime : current.currentTime;
+        const keepPlaying = current.isPlaying;
+        playSource(item, mode, syncTime, keepPlaying);
+        return;
+      }
+
+      playSource(item, mode, 0, true);
+    },
+    [playSource, togglePlayById]
+  );
+
+  const seekById = useCallback(
+    (itemId: string, timeSeconds: number) => {
+      const item = itemsRef.current.find((i) => i.id === itemId);
+      if (!item) return;
+      const clamped = Math.max(0, timeSeconds);
       const el = audioRef.current;
-      const syncTime = el ? el.currentTime : playback.currentTime;
-      const keepPlaying = playback.isPlaying;
-      playSource(item, mode, syncTime, keepPlaying);
-      return;
-    }
+      const current = playbackRef.current;
+      if (current?.itemId === item.id && el) {
+        el.currentTime = el.duration ? Math.min(clamped, el.duration) : clamped;
+        setPlayback((prev) => (prev ? { ...prev, currentTime: el.currentTime } : prev));
+        return;
+      }
 
-    playSource(item, mode, 0, true);
-  };
-
-  const seekItem = (item: AudioItem, timeSeconds: number) => {
-    const clamped = Math.max(0, timeSeconds);
-    const el = audioRef.current;
-    if (playback?.itemId === item.id && el) {
-      el.currentTime = el.duration ? Math.min(clamped, el.duration) : clamped;
-      setPlayback((prev) => (prev ? { ...prev, currentTime: el.currentTime } : prev));
-      return;
-    }
-
-    const defaultMode: 'orig' | 'opt' = item.status === 'done' && item.outputUrl ? 'opt' : 'orig';
-    playSource(item, defaultMode, clamped, true);
-  };
+      const defaultMode: 'orig' | 'opt' = item.status === 'done' && item.outputUrl ? 'opt' : 'orig';
+      playSource(item, defaultMode, clamped, true);
+    },
+    [playSource]
+  );
 
   const runConversion = async (targets: AudioItem[]) => {
-    if (targets.length === 0 || isConvertingBatch) return;
+    if (targets.length === 0 || isConvertingRef.current) return;
 
     const runOptions = {
       format: targetFormat,
@@ -361,116 +457,137 @@ export default function App() {
       normalizeLoudness,
     };
 
+    isConvertingRef.current = true;
     cancelRequestedRef.current = false;
     setIsConvertingBatch(true);
 
-    if (engineStatus !== 'ready') {
-      const ready = await loadEngine();
-      if (!ready) {
-        setIsConvertingBatch(false);
-        showToast('error', 'No se pudo cargar el motor FFmpeg WASM. Reintenta en unos segundos.');
-        return;
-      }
-    }
-
-    let wasCancelled = false;
-
-    for (const item of targets) {
-      if (cancelRequestedRef.current) {
-        wasCancelled = true;
-        break;
-      }
-
-      const previousItem = itemsRef.current.find((i) => i.id === item.id) ?? item;
-
-      setItems((prev) =>
-        prev.map((i) =>
-          i.id === item.id ? { ...i, status: 'processing', progress: 2, errorMsg: undefined } : i
-        )
-      );
-
-      try {
-        const { blob, outputName } = await audioEngine.convert(
-          item.file,
-          runOptions,
-          (progress) => {
-            setItems((prev) =>
-              prev.map((i) => (i.id === item.id ? { ...i, progress } : i))
-            );
-          }
-        );
-
-        const outputUrl = URL.createObjectURL(blob);
-
-        setPlayback((current) => {
-          if (current?.itemId === item.id && current.mode === 'opt') {
-            audioRef.current?.pause();
-            pendingSeekRef.current = null;
-            return null;
-          }
-          return current;
-        });
-
-        setItems((prev) =>
-          prev.map((i) => {
-            if (i.id !== item.id) return i;
-            if (i.outputUrl) URL.revokeObjectURL(i.outputUrl);
-            return {
-              ...i,
-              status: 'done',
-              progress: 100,
-              outputBlob: blob,
-              outputUrl,
-              outputName,
-              outputFormat: runOptions.format,
-              outputPreset: runOptions.preset,
-              outputStripMetadata: runOptions.stripMetadata,
-              outputNormalizeLoudness: runOptions.normalizeLoudness,
-            };
-          })
-        );
-
-        if (!previousItem.meta || previousItem.meta.peaks.length === 0) {
-          void probeMediaFile(blob, outputUrl).then((meta) => {
-            if (!meta) return;
-            setItems((prev) =>
-              prev.map((it) => (it.id === item.id ? { ...it, meta } : it))
-            );
-          });
+    try {
+      if (engineStatus !== 'ready') {
+        const ready = await loadEngine();
+        if (!ready) {
+          showToast('error', 'No se pudo cargar el motor FFmpeg WASM. Reintenta en unos segundos.');
+          return;
         }
-      } catch (err) {
-        if (err instanceof ConversionCancelledError || cancelRequestedRef.current) {
+      }
+
+      let wasCancelled = false;
+
+      for (const item of targets) {
+        if (cancelRequestedRef.current) {
           wasCancelled = true;
-          setItems((prev) =>
-            prev.map((i) =>
-              i.id === item.id
-                ? {
-                    ...i,
-                    status: previousItem.outputBlob ? 'done' : 'idle',
-                    progress: previousItem.outputBlob ? 100 : 0,
-                    errorMsg: undefined,
-                  }
-                : i
-            )
-          );
           break;
         }
 
-        const message = err instanceof Error ? err.message : 'Error inesperado al convertir';
+        const previousItem = itemsRef.current.find((i) => i.id === item.id);
+        if (!previousItem) {
+          continue;
+        }
+
         setItems((prev) =>
           prev.map((i) =>
-            i.id === item.id ? { ...i, status: 'error', progress: 0, errorMsg: message } : i
+            i.id === item.id ? { ...i, status: 'processing', progress: 2, errorMsg: undefined } : i
           )
         );
+
+        try {
+          const { blob, outputName } = await audioEngine.convert(
+            previousItem.file,
+            runOptions,
+            (progress) => {
+              setItems((prev) =>
+                prev.map((i) => (i.id === item.id ? { ...i, progress } : i))
+              );
+            }
+          );
+
+          const stillExists = itemsRef.current.some((i) => i.id === item.id);
+          if (!stillExists) {
+            continue;
+          }
+
+          const outputUrl = URL.createObjectURL(blob);
+
+          setPlayback((current) => {
+            if (current?.itemId === item.id && current.mode === 'opt') {
+              const el = audioRef.current;
+              if (el) {
+                el.pause();
+                el.removeAttribute('src');
+                el.load();
+              }
+              pendingSeekRef.current = null;
+              return null;
+            }
+            return current;
+          });
+
+          setItems((prev) => {
+            if (!prev.some((i) => i.id === item.id)) {
+              URL.revokeObjectURL(outputUrl);
+              return prev;
+            }
+            return prev.map((i) => {
+              if (i.id !== item.id) return i;
+              if (i.outputUrl) URL.revokeObjectURL(i.outputUrl);
+              return {
+                ...i,
+                status: 'done',
+                progress: 100,
+                outputBlob: blob,
+                outputUrl,
+                outputName,
+                outputFormat: runOptions.format,
+                outputPreset: runOptions.preset,
+                outputStripMetadata: runOptions.stripMetadata,
+                outputNormalizeLoudness: runOptions.normalizeLoudness,
+              };
+            });
+          });
+
+          if (!previousItem.meta || previousItem.meta.peaks.length === 0) {
+            const stillPresent = () => itemsRef.current.some((it) => it.id === item.id);
+            void probeMediaFile(blob, outputUrl, stillPresent).then((meta) => {
+              if (!meta || !stillPresent()) return;
+              setItems((prev) =>
+                prev.map((it) => (it.id === item.id ? { ...it, meta } : it))
+              );
+            });
+          }
+        } catch (err) {
+          if (err instanceof ConversionCancelledError || cancelRequestedRef.current) {
+            wasCancelled = true;
+            setItems((prev) =>
+              prev.map((i) =>
+                i.id === item.id
+                  ? {
+                      ...i,
+                      status: previousItem.outputBlob ? 'done' : 'idle',
+                      progress: previousItem.outputBlob ? 100 : 0,
+                      errorMsg: undefined,
+                    }
+                  : i
+              )
+            );
+            break;
+          }
+
+          const message = err instanceof Error ? err.message : 'Error inesperado al convertir';
+          setItems((prev) =>
+            prev.map((i) =>
+              i.id === item.id ? { ...i, status: 'error', progress: 0, errorMsg: message } : i
+            )
+          );
+        }
       }
-    }
 
-    setIsConvertingBatch(false);
-
-    if (wasCancelled) {
-      cancelRequestedRef.current = false;
-      showToast('info', 'Conversión cancelada. Recargando el motor WASM...');
-      void loadEngine();
+      if (wasCancelled) {
+        cancelRequestedRef.current = false;
+        showToast('info', 'Conversión cancelada. Recargando el motor WASM...');
+        void loadEngine();
+      }
+    } finally {
+      isConvertingRef.current = false;
+      setIsConvertingBatch(false);
     }
   };
 
@@ -497,22 +614,32 @@ export default function App() {
   };
 
   const downloadZip = async () => {
+    if (isZippingRef.current) return;
     const doneItems = items.filter((i) => i.status === 'done' && i.outputBlob && i.outputName);
     if (doneItems.length === 0) return;
 
-    const zip = new JSZip();
-    const usedNames = new Set<string>();
-    doneItems.forEach((i) => {
-      const uniqueName = getUniqueZipName(i.outputName!, usedNames);
-      zip.file(uniqueName, i.outputBlob!);
-    });
-    const content = await zip.generateAsync({ type: 'blob' });
-    const url = URL.createObjectURL(content);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `fusionglass_audio_${targetFormat}.zip`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    isZippingRef.current = true;
+    setIsZipping(true);
+    try {
+      const zip = new JSZip();
+      const usedNames = new Set<string>();
+      doneItems.forEach((i) => {
+        const uniqueName = getUniqueZipName(i.outputName!, usedNames);
+        zip.file(uniqueName, i.outputBlob!);
+      });
+      const content = await zip.generateAsync({ type: 'blob' });
+      const url = URL.createObjectURL(content);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `fusionglass_audio_${targetFormat}.zip`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch {
+      showToast('error', 'No se pudo generar el archivo ZIP.');
+    } finally {
+      isZippingRef.current = false;
+      setIsZipping(false);
+    }
   };
 
   const stats = useMemo(() => {
@@ -537,7 +664,7 @@ export default function App() {
           if (pending) {
             el.currentTime = dur > 0 ? Math.min(pending.time, dur) : pending.time;
             if (pending.autoPlay) {
-              el.play().catch(() => {});
+              safePlay(el);
             } else {
               el.pause();
             }
@@ -555,19 +682,32 @@ export default function App() {
         }}
         onTimeUpdate={(e) => {
           const el = e.currentTarget;
-          setPlayback((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  currentTime: el.currentTime,
-                  duration:
-                    Number.isFinite(el.duration) && el.duration > 0 ? el.duration : prev.duration,
-                }
-              : prev
-          );
+          const nextTime = el.currentTime;
+          const nextDur =
+            Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
+          setPlayback((prev) => {
+            if (!prev) return prev;
+            if (
+              Math.abs(nextTime - prev.currentTime) < 0.08 &&
+              (nextDur === 0 || nextDur === prev.duration)
+            ) {
+              return prev;
+            }
+            return {
+              ...prev,
+              currentTime: nextTime,
+              duration: nextDur || prev.duration,
+            };
+          });
         }}
         onEnded={() => {
           setPlayback((prev) => (prev ? { ...prev, isPlaying: false, currentTime: 0 } : prev));
+        }}
+        onError={(e) => {
+          if (!e.currentTarget.getAttribute('src')) return;
+          pendingSeekRef.current = null;
+          setPlayback((prev) => (prev ? { ...prev, isPlaying: false } : null));
+          showToast('warning', 'No se pudo reproducir este archivo en el navegador; conviértelo primero.');
         }}
       />
 
@@ -596,12 +736,16 @@ export default function App() {
         </div>
       )}
 
-      {/* Fondo Fusión Dinámico (Orbes Líquidos) */}
-      <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden bg-[#06060e]">
-        <div className="orb-1 absolute -left-24 -top-24 h-[480px] w-[480px] rounded-full bg-[#ff007a]/35 blur-[120px]" />
-        <div className="orb-2 absolute -right-24 top-1/4 h-[520px] w-[520px] rounded-full bg-[#00f0ff]/30 blur-[130px]" />
-        <div className="orb-3 absolute bottom-[-140px] left-1/3 h-[500px] w-[500px] rounded-full bg-[#7000ff]/35 blur-[130px]" />
-        <div className="orb-1 absolute right-1/4 top-2/3 h-[340px] w-[340px] rounded-full bg-[#ff5e3a]/25 blur-[110px]" />
+      {/* Fondo Fusión Dinámico (Orbes con radial-gradient puro, pausa automática al convertir) */}
+      <div
+        className={`pointer-events-none fixed inset-0 -z-10 overflow-hidden bg-[#06060e] ${
+          isConvertingBatch ? 'orbs-paused' : ''
+        }`}
+      >
+        <div className="orb-1 orb-bg-magenta absolute -left-48 -top-48 h-[760px] w-[760px] rounded-full" />
+        <div className="orb-2 orb-bg-cyan absolute -right-48 top-[10%] h-[820px] w-[820px] rounded-full" />
+        <div className="orb-3 orb-bg-violet absolute bottom-[-280px] left-[22%] h-[820px] w-[820px] rounded-full" />
+        <div className="orb-1 orb-bg-coral absolute right-[15%] top-[52%] h-[580px] w-[580px] rounded-full" />
         <div
           className="absolute inset-0 opacity-[0.04]"
           style={{
@@ -684,7 +828,7 @@ export default function App() {
                       type="button"
                       disabled={isConvertingBatch}
                       onClick={() => setTargetFormat(fmt.id)}
-                      className={`group relative flex flex-col items-center justify-center rounded-2xl px-2 py-3 text-center transition-all duration-200 ${
+                      className={`group relative flex flex-col items-center justify-center rounded-2xl px-2 py-3 text-center transition-[transform,background-color,border-color,box-shadow] duration-200 ${
                         active
                           ? 'bg-gradient-to-br from-fuchsia-500/40 via-violet-500/35 to-cyan-500/40 border border-white/40 shadow-[0_0_24px_rgba(255,0,122,0.35),inset_0_1px_1px_rgba(255,255,255,0.5)] scale-[1.03]'
                           : 'bg-white/[0.04] border border-white/10 hover:bg-white/[0.09] hover:border-white/25'
@@ -748,7 +892,7 @@ export default function App() {
                       type="button"
                       disabled={isConvertingBatch}
                       onClick={() => setPreset(key)}
-                      className={`flex flex-col items-start rounded-2xl p-2.5 text-left transition-all ${
+                      className={`flex flex-col items-start rounded-2xl p-2.5 text-left transition-[transform,background-color,border-color,box-shadow] ${
                         active
                           ? 'bg-gradient-to-br from-cyan-500/30 to-violet-600/35 border border-cyan-300/50 shadow-[0_0_20px_rgba(0,240,255,0.25),inset_0_1px_1px_rgba(255,255,255,0.4)]'
                           : 'bg-white/[0.04] border border-white/10 hover:bg-white/[0.08]'
@@ -771,12 +915,13 @@ export default function App() {
         <section
           onDragOver={(e) => {
             e.preventDefault();
+            e.dataTransfer.dropEffect = 'copy';
             setIsDragging(true);
           }}
           onDragLeave={() => setIsDragging(false)}
           onDrop={handleDrop}
           onClick={() => fileInputRef.current?.click()}
-          className={`liquid-glass group relative cursor-pointer overflow-hidden rounded-3xl p-8 text-center transition-all duration-300 sm:p-11 ${
+          className={`liquid-glass group relative cursor-pointer overflow-hidden rounded-3xl p-8 text-center transition-[transform,background-color,border-color,box-shadow] duration-300 sm:p-11 ${
             isDragging
               ? 'scale-[1.015] border-cyan-300/80 bg-gradient-to-br from-fuchsia-500/20 via-violet-500/20 to-cyan-400/20 shadow-[0_0_60px_rgba(0,240,255,0.35)]'
               : 'hover:border-white/30 hover:bg-white/[0.08]'
@@ -841,11 +986,16 @@ export default function App() {
                 {stats.doneCount >= 2 && (
                   <button
                     type="button"
+                    disabled={isZipping}
                     onClick={downloadZip}
-                    className="flex items-center gap-1.5 rounded-xl border border-cyan-400/40 bg-cyan-500/20 px-4 py-2 text-xs font-bold text-cyan-100 transition hover:bg-cyan-500/35"
+                    className="flex items-center gap-1.5 rounded-xl border border-cyan-400/40 bg-cyan-500/20 px-4 py-2 text-xs font-bold text-cyan-100 transition hover:bg-cyan-500/35 disabled:opacity-50"
                   >
-                    <Archive className="h-4 w-4" />
-                    Descargar ZIP ({stats.doneCount})
+                    {isZipping ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Archive className="h-4 w-4" />
+                    )}
+                    {isZipping ? 'Generando ZIP...' : `Descargar ZIP (${stats.doneCount})`}
                   </button>
                 )}
 
@@ -874,7 +1024,7 @@ export default function App() {
 
             <div className="flex max-h-[540px] flex-col gap-3 overflow-y-auto pr-1">
               {items.map((item) => {
-                const origExt = item.file.name.split('.').pop()?.toUpperCase() || 'AUDIO';
+                const origExt = getDisplayExtension(item.file.name);
                 const optSize = item.outputBlob?.size ?? 0;
                 const diffPct =
                   item.status === 'done' && item.file.size > 0
@@ -891,7 +1041,7 @@ export default function App() {
                 return (
                   <div
                     key={item.id}
-                    className="liquid-glass-subtle flex flex-col gap-3 rounded-2xl p-3.5 transition hover:border-white/25"
+                    className="liquid-glass-row flex flex-col gap-3 rounded-2xl p-3.5 transition-[border-color,background-color] hover:border-white/25"
                   >
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                       <div className="flex min-w-0 flex-1 items-start gap-3">
@@ -904,8 +1054,8 @@ export default function App() {
                                 ? 'Escuchar optimizado'
                                 : 'Escuchar original'
                           }
-                          onClick={() => togglePlay(item)}
-                          className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-gradient-to-br from-fuchsia-500/25 to-cyan-500/25 text-white transition hover:scale-105"
+                          onClick={() => togglePlayById(item.id)}
+                          className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-gradient-to-br from-fuchsia-500/25 to-cyan-500/25 text-white transition-transform hover:scale-105"
                         >
                           {isPlayingItem ? (
                             <Pause className="h-4 w-4" />
@@ -974,7 +1124,7 @@ export default function App() {
                             <div className="mt-2.5 flex items-center gap-2.5">
                               <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/10">
                                 <div
-                                  className="h-full rounded-full bg-gradient-to-r from-fuchsia-500 via-violet-500 to-cyan-400 transition-all duration-200"
+                                  className="h-full rounded-full bg-gradient-to-r from-fuchsia-500 via-violet-500 to-cyan-400 transition-[width] duration-200"
                                   style={{ width: `${item.progress}%` }}
                                 />
                               </div>
@@ -984,6 +1134,7 @@ export default function App() {
                             </div>
                           ) : (
                             <WaveformPlayer
+                              itemId={item.id}
                               peaks={item.meta?.peaks}
                               isActive={isActiveItem}
                               isPlaying={isPlayingItem}
@@ -991,9 +1142,9 @@ export default function App() {
                               currentTime={isActiveItem ? playback!.currentTime : 0}
                               duration={itemDuration}
                               hasOptimized={isDone && Boolean(item.outputUrl)}
-                              onTogglePlay={() => togglePlay(item)}
-                              onSwitchMode={(mode) => switchModeSynced(item, mode)}
-                              onSeek={(sec) => seekItem(item, sec)}
+                              onTogglePlay={togglePlayById}
+                              onSwitchMode={switchModeById}
+                              onSeek={seekById}
                             />
                           )}
                         </div>

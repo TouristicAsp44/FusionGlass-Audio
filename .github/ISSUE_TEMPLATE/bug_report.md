@@ -22,7 +22,7 @@ Configuración usada:
 Entorno:
 - Navegador y versión:
 - Sistema operativo: [Windows / Linux / macOS / Android / iOS]
-- Versión de FusionGlass Audio: 1.1.0
+- Versión de FusionGlass Audio: 1.2.0
 
 Información adicional:
 Incluye mensajes de la consola del navegador o capturas si ayudan a diagnosticarlo.

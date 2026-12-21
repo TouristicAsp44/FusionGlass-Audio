@@ -1,7 +1,7 @@
 # FusionGlass Audio
 
 [![Live Demo](https://img.shields.io/badge/demo-GitHub%20Pages-success.svg)](https://touristicasp44.github.io/FusionGlass-Audio/)
-[![Release](https://img.shields.io/badge/version-1.1.0-blue.svg)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-1.2.0-blue.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![CI](https://github.com/TouristicAsp44/FusionGlass-Audio/actions/workflows/ci.yml/badge.svg)](https://github.com/TouristicAsp44/FusionGlass-Audio/actions/workflows/ci.yml)
 [![React](https://img.shields.io/badge/React-19.0-61dafb.svg)](https://react.dev/)
@@ -92,11 +92,13 @@ Las animaciones de los orbes de fondo y del botón principal se pausan cuando el
 
 La aplicación usa `@ffmpeg/core@0.12.10` en modo de un solo hilo para funcionar en alojamientos estáticos (GitHub Pages, Netlify, Vercel o Cloudflare Pages) sin configurar cabeceras HTTP `COOP` y `COEP`.
 
-El binario WASM pesa cerca de 31 MB y se descarga la primera vez que abres la página desde `cdn.jsdelivr.net`. Si esa ruta falla, la app reintenta automáticamente desde `unpkg.com`. Si necesitas usarla sin conexión, la primera carga requiere internet para bajar el motor. Al cancelar un lote, el worker se termina y se recarga en segundo plano.
+El binario WASM pesa cerca de 31 MB y se descarga la primera vez que abres la página desde `cdn.jsdelivr.net`, con respaldo automático en `unpkg.com`. Antes de ejecutarse, el navegador comprueba el hash SHA-256 de `ffmpeg-core.js` y `ffmpeg-core.wasm` con `crypto.subtle.digest`, y la página incluye una política `Content-Security-Policy` y `referrer=no-referrer` en `index.html`. Al cancelar un lote se aborta cualquier descarga en curso, se revocan los Blob URLs del motor, se termina el worker y se recarga en segundo plano.
 
-La lectura de metadatos y forma de onda usa `Web Audio API` en cola con un único `AudioContext` reutilizado. Para archivos mayores de 60 MB o contenedores que el navegador no sabe decodificar (como algunos `.mkv`), se recurre a un elemento multimedia solo para leer la duración; si la pista proviene de video, los picos se calculan sobre el audio ya convertido.
+La interfaz usa gradientes radiales en el fondo con `translate3d`, `backdrop-filter: blur(14px)` únicamente en los paneles principales (sin blur anidado en las filas de la cola), `React.memo` en `WaveformPlayer` y pausa automática de las animaciones de fondo mientras FFmpeg está convirtiendo.
 
-Si dos archivos distintos comparten nombre base (por ejemplo `tema.mp3` y `tema.wav` convertidos a `OGG`), la exportación `.zip` los guarda como `tema_opt.ogg` y `tema_opt (2).ogg` para evitar sobrescrituras.
+La lectura de metadatos y forma de onda usa `Web Audio API` en cola con un único `AudioContext` reutilizado, y lee la frecuencia de muestreo nativa directamente de las cabeceras WAV, FLAC, OGG o MP3 antes de decodificar para evitar que `AudioContext` muestre la frecuencia remuestreada del dispositivo. Para archivos mayores de 60 MB o contenedores que el navegador no sabe decodificar (como algunos `.mkv`), se recurre a un elemento multimedia solo para leer la duración; si la pista proviene de video, los picos se calculan sobre el audio ya convertido.
+
+La cola admite hasta 50 archivos y rechaza archivos vacíos (0 B), no compatibles o mayores de 500 MB. Los nombres de salida se sanean frente a rutas relativas (`../`), caracteres de control o bidireccionales Unicode y nombres reservados de Windows. Si dos archivos distintos comparten nombre base (por ejemplo `tema.mp3` y `tema.wav` convertidos a `OGG`), la exportación `.zip` los guarda como `tema_opt.ogg` y `tema_opt (2).ogg` para evitar sobrescrituras.
 
 Para activar GitHub Pages tras hacer push a `main`, abre en el repositorio `Settings`, entra en `Pages` y selecciona `GitHub Actions` como origen. El flujo `.github/workflows/deploy.yml` publica el contenido de `dist/`.
 
